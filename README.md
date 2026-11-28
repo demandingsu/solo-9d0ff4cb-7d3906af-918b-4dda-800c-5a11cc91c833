@@ -61,6 +61,20 @@ uvicorn app.main:app --reload
 
 录入响应状态：`accepted` / `duplicate`（幂等重复）/ `conflict`（含 `conflict_tiles` 与原因）/ `invalid`。
 
+## 并发与一致性
+
+- 同一时点只允许一个写事务（SQLite `BEGIN IMMEDIATE` + WAL）；每次录入的
+  “查重 → 登记砖号 → 插入 → 全量试拼 → 冲突回退”是一个原子步骤。
+- 同一条有效线索无论来自单条入口还是批量入口、无论同时提交多少次，只保存一次；
+  后到的请求返回 `duplicate`，且 `clue_id` 与已接收的那条相同。
+- 对调贴合的两端（`A 2 ↔ B 4` 与 `B 4 ↔ A 2`）按同一条线索处理。
+- 批量录入整批在一个写事务里：逐条按顺序试拼，冲突的逐条退回；
+  批量未提交时，查询只能看到它开始前已生效的线索。
+- 查询（单砖/整墙/线索列表）在只读快照事务里读取砖号、接缝和照片，
+  三者来自同一时点，不会出现“用上新照片却漏掉同批接缝”。
+- 有人还在试拼（写事务尚未提交）时，查询仍按最后已提交的线索返回完整砖位。
+- 撤销线索后按剩余线索重新求解；失去照片锚定的拼块自动退回相对定位。
+
 ### 示例
 
 ```bash
@@ -87,9 +101,9 @@ curl localhost:8000/api/tiles/positions
 app/
   main.py       FastAPI 路由
   schemas.py    Pydantic 请求/响应模型
-  service.py    试拼-冲突回滚、撤销编排
+  service.py    试拼-冲突回滚、撤销编排、读写事务边界
   solver.py     纯函数几何求解器（BFS 位姿传播 + 冲突检测）
-  database.py   SQLite 建表与存取
-tests/          端到端测试（14 个用例）
+  database.py   SQLite 建表与存取（WAL、写事务串行、只读快照）
+tests/          端到端测试（24 个用例，含并发/快照交错场景）
 Dockerfile / docker-compose.yml
 ```

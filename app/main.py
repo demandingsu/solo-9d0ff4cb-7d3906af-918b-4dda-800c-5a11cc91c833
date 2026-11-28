@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Union
+from typing import Union
 
 from contextlib import asynccontextmanager
 
@@ -52,17 +52,20 @@ def register_tiles(payload: TileRegisterIn, conn: Connection = Depends(get_conn)
     ids = [t.strip() for t in payload.tile_ids if t.strip()]
     if not ids:
         raise HTTPException(422, "tile_ids 不能为空")
-    created = db.register_tiles(conn, ids, payload.note)
+    with db.write_transaction(conn):
+        created = db.register_tiles(conn, ids, payload.note)
+        total = len(db.all_tile_ids(conn))
     return {
         "registered": created,
         "already_existed": sorted(set(ids) - set(created)),
-        "total_tiles": len(db.all_tile_ids(conn)),
+        "total_tiles": total,
     }
 
 
 @app.get("/api/tile-ids", summary="查看全部已登记砖号")
 def list_tile_ids(conn: Connection = Depends(get_conn)):
-    return {"tile_ids": sorted(db.all_tile_ids(conn))}
+    with db.read_transaction(conn):
+        return {"tile_ids": sorted(db.all_tile_ids(conn))}
 
 
 # ---------------------------------------------------------------- 线索录入
@@ -119,7 +122,7 @@ def revoke_clue(payload: RevokeIn, conn: Connection = Depends(get_conn)):
 
 @app.get("/api/clues", summary="查看全部已保存的线索")
 def list_clues(conn: Connection = Depends(get_conn)):
-    return db.list_clues(conn)
+    return service.all_clues(conn)
 
 
 # ---------------------------------------------------------------- 查询
